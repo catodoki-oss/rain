@@ -82,6 +82,38 @@
     font-size:.72rem; font-weight:600; cursor:pointer;
   }
 
+  /* ---------- 곡 검색 ---------- */
+  .search-wrap{position:relative; margin-bottom:12px; z-index:7;}
+  .search-box{
+    display:flex; align-items:center; gap:6px; background:#fff;
+    border:1.5px solid var(--border); border-radius:20px; padding:2px 12px;
+    box-shadow:0 3px 10px rgba(150,100,200,.08);
+  }
+  .search-box:focus-within{border-color:var(--purple);}
+  .search-box input{border:none; background:transparent; padding:10px 4px; flex:1; font-size:.86rem;}
+  .search-box input:focus{border:none;}
+  .search-clear{display:none; border:none; background:#f3e8ff; color:#7c3aed; width:22px; height:22px; border-radius:50%; font-size:.7rem; cursor:pointer;}
+  .search-results{
+    display:none; position:absolute; left:0; right:0; top:calc(100% + 6px);
+    background:#fff; border:1.5px solid #e4d7f7; border-radius:16px;
+    box-shadow:0 10px 24px rgba(124,58,237,.2); max-height:260px; overflow-y:auto;
+  }
+  .search-item{
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    padding:10px 12px; border-bottom:1px solid var(--border); cursor:pointer; font-size:.82rem;
+  }
+  .search-item:last-child{border-bottom:none;}
+  .search-item:active{background:#f6f0ff;}
+  .search-item .s-title{font-weight:800; word-break:break-word;}
+  .search-item .s-tag{font-size:.66rem; font-weight:800; padding:3px 9px; border-radius:20px; white-space:nowrap; color:#fff;}
+  .s-tag.complete{background:#22c55e;} .s-tag.hold{background:#6b7280;} .s-tag.active{background:#a78bfa;}
+  .search-none{padding:14px; text-align:center; color:var(--muted); font-size:.78rem;}
+  .song-card.flash::after{
+    content:''; position:absolute; inset:-5px; border-radius:24px; pointer-events:none;
+    border:3px solid #7c3aed; animation:flashPulse 1.8s ease-out forwards;
+  }
+  @keyframes flashPulse{0%,40%{opacity:1; transform:scale(1);} 100%{opacity:0; transform:scale(1.02);}}
+
   /* ---------- 메인 4탭 ---------- */
   .main-tabs{display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-bottom:16px;}
   .main-tab-btn{
@@ -430,6 +462,16 @@
       </div>
       <div id="syncStatus" style="text-align:center;font-size:.72rem;color:var(--muted);margin:-8px 0 12px;"></div>
 
+      <!-- 곡 검색 -->
+      <div class="search-wrap">
+        <div class="search-box">
+          <span>🔍</span>
+          <input type="text" id="songSearchInput" placeholder="곡 제목 검색" autocomplete="off" oninput="onSearchInput()" onfocus="onSearchInput()">
+          <button class="search-clear" id="searchClear" onclick="clearSearch()">✕</button>
+        </div>
+        <div class="search-results" id="searchResults"></div>
+      </div>
+
       <div class="main-tabs" id="mainTabs">
         <button class="main-tab-btn" data-tab="recommend" onclick="switchMainTab('recommend')">➕ 곡추천</button>
         <button class="main-tab-btn" data-tab="attend" onclick="switchMainTab('attend')">📅 출석체크</button>
@@ -767,6 +809,7 @@ function enterGroup(g){
   applyTheme();
   subscribeAttendance();
   subscribeSetlist();
+  clearSearch();
   render();
 }
 
@@ -1556,6 +1599,7 @@ function buildSongCard(song){
   const vid = getYoutubeId(song.link);
   const card = document.createElement('div');
   card.className = 'song-card' + (complete ? ' complete' : '') + (hold ? ' hold' : '');
+  card.id = 'card_' + song.id;
 
   let thumbHtml = '';
   if(vid){
@@ -1708,6 +1752,62 @@ function render(){
   }
 }
 
+// ---------- 곡 검색 ----------
+function normalizeText(s){ return (s||'').toLowerCase().replace(/\s+/g,''); }
+function songStatusInfo(song){
+  if(isHold(song)) return {tab:'hold', label:'⏸️ 보류곡', cls:'hold'};
+  if(isComplete(song)) return {tab:'complete', label:'✅ 모집완료', cls:'complete'};
+  return {tab:'active', label:'🎶 추천곡', cls:'active'};
+}
+function onSearchInput(){
+  const q = normalizeText(document.getElementById('songSearchInput').value);
+  const box = document.getElementById('searchResults');
+  document.getElementById('searchClear').style.display = q ? 'block' : 'none';
+  if(!q){ box.style.display='none'; box.innerHTML=''; return; }
+  const found = songs.filter(s=>(s.group||'1조')===currentGroup && (
+    normalizeText(s.title).includes(q) ||
+    normalizeText(s.vocal).includes(q) ||
+    normalizeText(s.note).includes(q)
+  ));
+  if(found.length===0){
+    box.innerHTML = `<div class="search-none">${currentGroup}에서 찾는 곡이 없어요 😢</div>`;
+  } else {
+    box.innerHTML = found.map(s=>{
+      const info = songStatusInfo(s);
+      return `<div class="search-item" onclick="goToSong('${s.id}')">
+        <span class="s-title">${escapeHtml(s.title)}</span>
+        <span class="s-tag ${info.cls}">${info.label}</span>
+      </div>`;
+    }).join('');
+  }
+  box.style.display = 'block';
+}
+function clearSearch(){
+  const input = document.getElementById('songSearchInput');
+  if(input) input.value = '';
+  onSearchInput();
+}
+function goToSong(id){
+  const song = songs.find(s=>s.id===id);
+  if(!song) return;
+  const info = songStatusInfo(song);
+  document.getElementById('searchResults').style.display = 'none';
+  document.getElementById('songSearchInput').blur();
+  switchMainTab(info.tab);
+  setTimeout(()=>{
+    const el = document.getElementById('card_'+id);
+    if(!el) return;
+    el.scrollIntoView({behavior:'smooth', block:'center'});
+    el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+  }, 80);
+}
+document.addEventListener('click', e=>{
+  if(!e.target.closest('.search-wrap')){
+    const box = document.getElementById('searchResults');
+    if(box) box.style.display = 'none';
+  }
+});
+
 // ---------- boot ----------
 window.addEventListener('DOMContentLoaded', ()=>{
   checkKakaoWarning();
@@ -1768,6 +1868,9 @@ window.addSetlistSong = addSetlistSong;
 window.deleteSetlistItem = deleteSetlistItem;
 window.addComment = addComment;
 window.deleteComment = deleteComment;
+window.onSearchInput = onSearchInput;
+window.clearSearch = clearSearch;
+window.goToSong = goToSong;
 </script>
 </body>
 </html>
